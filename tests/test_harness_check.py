@@ -129,6 +129,7 @@ CASES = [
     # 0.2.0 자리 계약
     ("Claude만 쓰는 작은 프로젝트(AGENTS·LESSONS·HANDOFF·references 없음)", {"__extra__": "--keywords 테스트"}, 0, "| PASS | 키워드 '테스트'"),
     ("CLAUDE.md=@AGENTS.md, 파일 맵은 AGENTS.md에", {"CLAUDE.md": AGENTS_CLAUDE, "AGENTS.md": GOOD_CLAUDE}, 0, "모두 존재 | AGENTS.md:"),
+    ("CLAUDE.md와 AGENTS.md 둘 다 파일 맵 — 합쳐서 docs/index.md를 찾음", {"CLAUDE.md": AGENTS_CLAUDE + "\n## 파일 맵\n- [CHANGELOG.md](CHANGELOG.md)\n", "AGENTS.md": GOOD_CLAUDE}, 0, "링크 3개 모두 존재"),
     ("맨 위 HANDOFF.md 날짜가 지남", {"HANDOFF.md": HANDOFF_GOOD.replace(_TODAY, _OLD)}, 1, "| FAIL | HANDOFF 날짜"),
     ("맨 위 HANDOFF.md 킷 꼴 칸 문제는 WARN", {"HANDOFF.md": HANDOFF_THIN}, 0, "| WARN | HANDOFF 맥락 칸"),
     ("HANDOFF 두 곳", {"HANDOFF.md": HANDOFF_GOOD, ".claude/HANDOFF.md": HANDOFF_GOOD}, 1, "| FAIL | HANDOFF 두 곳"),

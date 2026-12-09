@@ -495,23 +495,24 @@ def check_claude_md(project, rep, max_bytes=RULES_MAX_BYTES):
     search = [claude] if claude else []
     if agents and (not claude or imports_agents(claude[2])):
         search.append(agents)
-    rel, path, head, body = None, None, None, []
+    maps = []  # (rel, 제목 줄, 링크) — 두 파일 모두의 파일 맵 칸을 합쳐 본다
     for rel, path, lines in search:
         head, body = section(lines, "파일 맵")
         if head is not None:
-            break
-    if head is None:
+            maps.append((rel, head, local_links([ln for _, ln in body], os.path.dirname(path))))
+    if not maps:
         rep.add("FAIL", "CLAUDE.md 파일 맵", "「## 파일 맵」 칸 없음 — 지도 1층이 없어 에이전트가 문서 위치를 모름", " · ".join(r for r, _, _ in search))
         return
-    links = local_links([ln for _, ln in body], os.path.dirname(path))
+    where = " · ".join(f"{r}:{h}" for r, h, _ in maps)
+    links = [lk for _, _, ls in maps for lk in ls]
     broken = [t for _, t, p in links if not os.path.exists(p)]
     if broken:
-        rep.add("FAIL", "CLAUDE.md 파일 맵 링크", "깨진 링크: " + ", ".join(broken[:6]), f"{rel}:{head}")
+        rep.add("FAIL", "CLAUDE.md 파일 맵 링크", "깨진 링크: " + ", ".join(broken[:6]), where)
     else:
-        rep.add("PASS", "CLAUDE.md 파일 맵 링크", f"링크 {len(links)}개 모두 존재", f"{rel}:{head}")
+        rep.add("PASS", "CLAUDE.md 파일 맵 링크", f"링크 {len(links)}개 모두 존재", where)
     docs_index = os.path.join(project, "docs", "index.md")
     if os.path.isfile(docs_index) and not any(p == os.path.normpath(docs_index) for _, _, p in links):
-        rep.add("FAIL", "CLAUDE.md 파일 맵", "docs/index.md가 파일 맵에 없음 — 지도 1층에서 2층으로 못 내려감", f"{rel}:{head}")
+        rep.add("FAIL", "CLAUDE.md 파일 맵", "docs/index.md가 파일 맵에 없음 — 지도 1층에서 2층으로 못 내려감", where)
 
 
 def project_skills(project):
