@@ -53,7 +53,7 @@ plugins/hfd/
 |---|---|
 | 공식 원문을 references에 반영 | `python3 tools/build_refs.py && python3 tools/check_refs.py` (누락 0이어야 함) |
 | Claude Code 디렉토리 원문 갱신 | `curl -sL https://code.claude.com/docs/ko/claude-directory.md -o sources/anthropic/claude-directory.ko.md && node tools/extract_claude_directory.mjs` 후 위 명령 |
-| 검사기 시험 | `python3 tests/test_harness_check.py` |
+| 검사기·훅·원문 시험 | `python3 tests/test_harness_check.py && python3 tests/test_export_user_verbatim.py && python3 tests/test_session_start.py` |
 | 플러그인 검증 | `claude plugin validate .` 과 `claude plugin validate plugins/hfd` |
 | 배포 | `plugins/hfd/.claude-plugin/plugin.json`의 `version`을 올려야 사용자에게 업데이트가 간다 |
 

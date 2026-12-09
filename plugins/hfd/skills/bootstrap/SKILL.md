@@ -20,6 +20,7 @@ You are a project bootstrapper. When invoked, you set up the "CC Project Bootstr
 ```
 .
 ├── CLAUDE.md              # 헌법 — rules, workflow cycle, constraints, 파일 맵(지도 1층)
+├── AGENTS.md              # (Codex 등 다른 에이전트도 쓸 때만) 정본 지침 — CLAUDE.md는 @AGENTS.md + Claude 전용 메모 + 파일 맵
 ├── CHANGELOG.md           # 기록 — current status + session history
 ├── Retros/
 │   └── LESSONS.md         # 교훈 — captured learnings
@@ -34,7 +35,12 @@ Placement rules (what goes where, the 3-layer document map) come from the harnes
 
 ### Step 1: Auto-detect project info
 
-**Scan first, ask second.** Before asking any questions, read the project directory:
+**Ask this first (one question):** 「Codex(또는 다른 코딩 에이전트)도 이 프로젝트에 쓰나요?」 — 예 / 아니오.
+- 예 → 정본 지침 파일은 `AGENTS.md`. Step 3b로 `AGENTS.md` 정본 틀 + `CLAUDE.md`(`@AGENTS.md` + Claude 전용 메모 + 파일 맵)를 만든다.
+- 아니오 → 지금처럼 `CLAUDE.md` 하나(Step 3a). `AGENTS.md`는 만들지 않는다.
+- 이미 `AGENTS.md`가 있으면 묻지 않고 「예」로 본다.
+
+**Scan first, ask second.** For everything else, read the project directory before asking:
 
 1. **기술 스택** — Auto-detect from files. Do NOT ask the user.
    - `package.json` → Node.js/TypeScript (check for `typescript` dep)
@@ -80,14 +86,15 @@ Only use AskUserQuestion for fields that couldn't be inferred.
 Before creating anything, check what already exists:
 
 - If `CLAUDE.md` exists: **Do not overwrite.** Audit it against the template and suggest additions.
+- If `AGENTS.md` exists: **Do not overwrite.** It is the canonical instruction file. If `CLAUDE.md` lacks a `@AGENTS.md` line, suggest adding it at the top.
 - If `CHANGELOG.md` exists: Skip.
 - If `Retros/` exists: Skip.
 - If `docs/index.md` exists: Skip.
 - If `.gitignore` exists: Append missing entries only.
 
-### Step 3: Create CLAUDE.md
+### Step 3: Create the instruction file(s)
 
-Generate this template, customized with the user's project info:
+**3a. Claude만 쓰는 경우 — `CLAUDE.md` 하나.** Generate this template, customized with the user's project info:
 
 ```markdown
 # {프로젝트 이름}
@@ -129,8 +136,14 @@ Generate this template, customized with the user's project info:
 4. **검증 (Verify)** — 직접 테스트/빌드 실행. 사용자에게 떠넘기지 않는다
 5. **정리 (Wrap)** — `/hfd:wrap`으로 CHANGELOG 업데이트, 교훈 기록, 문서 지도 정리
 
-## 체크리스트
-<!-- 앞으로 매번 해야 하는 규칙. /hfd:wrap이 사건이 아니라 체크리스트로 추가합니다. -->
+## 늘 지킬 규칙
+<!-- 모든 일에 필요한 규칙만 한 줄씩. 특정 일에만 필요한 규칙은 그 일의 스킬(.claude/skills/)·규격 문서(docs/)에 넣고 아래 표에 한 줄. 날짜·사용자 원문·사고 경위는 결정 기록(docs/decisions/)으로, 여기엔 근거 링크만. /hfd:wrap이 이 기준으로 더합니다. -->
+
+## 이 일이면 → 연다
+<!-- 일마다 열 스킬·문서 한 줄씩. 스킬을 만들면 여기에 꼭 한 줄 (없으면 그 스킬이 안 열린다 — 검사기가 막음). -->
+| 이 일이면 | 연다 |
+|---|---|
+| 문서·자료를 찾는다 | `docs/index.md` (문서 지도) |
 
 ## 하지 않는 것 (Do Not)
 <!-- 반복된 실수 중 CLAUDE.md로 올린 규칙 (/hfd:wrap이 제안). 최대 10개. -->
@@ -151,10 +164,35 @@ Generate this template, customized with the user's project info:
 - `.claude/HANDOFF.md` — 다음 세션이 할 일 (/hfd:wrap이 만듦)
 - `CLAUDE.md` — 이 파일 (프로젝트 헌법)
 
-<!-- 가드레일: 이 파일은 200줄 이하를 유지합니다 (Claude Code 공식 권장). -->
-<!-- 200줄 초과 시: 특정 파일에만 필요한 규칙은 .claude/rules/로, 가끔 필요한 자료·절차는 스킬로 옮깁니다. -->
+<!-- 가드레일: 이 파일은 200줄 이하(Claude Code 공식 권장), CLAUDE.md+AGENTS.md 합산 32,768바이트 이하(Codex 기본 읽기 한도)를 유지합니다. -->
+<!-- 넘칠 때: 특정 파일에만 필요한 규칙은 .claude/rules/로, 일의 순서는 스킬로, 규격은 docs/로, 결정 이유는 결정 기록으로 옮깁니다. -->
 <!-- "하지 않는 것" 10개 초과 시: 통합하거나 .claude/rules/로 분리합니다. -->
 ```
+
+**3b. Codex(또는 다른 에이전트)도 쓰는 경우 — `AGENTS.md` 정본 + 얇은 `CLAUDE.md`.**
+
+- `AGENTS.md` = 위 3a 틀에서 「명령어」·「파일 맵」 칸을 뺀 것(나머지 칸·순서·가드레일 주석은 같게). 늘 지킬 규칙과 「이 일이면 → 연다」 표는 여기에만 둔다 — Codex는 `CLAUDE.md`를 읽지 않는다.
+- `CLAUDE.md` = 아래 틀. 공통 규칙을 다시 적지 않는다(같은 규칙 줄이 두 번 나오면 검사기가 막는다).
+
+```markdown
+@AGENTS.md
+
+# Claude Code 전용 메모
+- {Claude에서만 쓰는 것 — 예: plan mode를 쓰는 범위, Claude 훅·스킬 이름}
+
+## 명령어
+- `/hfd:project-planner` — 기획 (검증·강제·평가 방식까지 인터뷰)
+- `/hfd:wrap` — 세션 마무리, CHANGELOG 업데이트, 교훈 기록, 문서 지도 정리
+- `/hfd:harness` — 하네스 규칙 세트 (자리표, 공식 기준, 점검)
+
+## 파일 맵
+- [AGENTS.md](AGENTS.md) — 정본 지침 (늘 지킬 규칙 · 이 일이면 → 연다)
+- [docs/index.md](docs/index.md) — 문서 지도 (기획·조사·결정·참고 자료)
+- [CHANGELOG.md](CHANGELOG.md) — 현재 상태 + 세션 기록
+- [Retros/LESSONS.md](Retros/LESSONS.md) — 교훈 기록
+- `.claude/HANDOFF.md` — 다음 세션이 할 일 (/hfd:wrap이 만듦)
+```
+- 근거: Claude Code 공식 memory 문서 「Share one file with other coding tools」 — `CLAUDE.md`에 `@AGENTS.md`를 넣고 그 아래에 Claude 전용 지침을 둔다(`${CLAUDE_PLUGIN_ROOT}/skills/harness/references/official/memory.md`). 자리 계약은 `placement.md` 3절.
 
 Customize the "하지 않는 것" section based on the tech stack:
 
@@ -232,6 +270,7 @@ CC 프로젝트 부트스트랩 완료:
 
   생성됨:
     CLAUDE.md              — 프로젝트 헌법 (언어 설정, 작업 사이클, 행동 원칙, 파일 맵)
+                             (Codex도 쓰면: AGENTS.md 정본 + CLAUDE.md는 @AGENTS.md·Claude 전용 메모·파일 맵)
     CHANGELOG.md           — 현재 상태 + 세션 기록
     Retros/LESSONS.md      — 교훈 기록
     docs/index.md          — 문서 지도
@@ -263,10 +302,14 @@ CC 부트스트랩 감사:
     언어 설정 .............. 있음 / 없음
     행동 원칙 .............. 있음 / 없음
     작업 사이클 ............ 있음 / 없음
-    체크리스트 ............. 있음 / 없음
+    늘 지킬 규칙 ........... 있음 / 없음
+    이 일이면 → 연다 표 .... 있음 / 없음 (스킬 {N}개 중 표에 있는 것 {N}개)
     파일 맵 ................ 있음 / 없음
     하지 않는 것 ........... {N}개 (권장: 3-10개)
     줄 수 .................. {N}줄 (가드레일: 200줄 이하)
+    크기 ................... CLAUDE.md+AGENTS.md {N}바이트 (가드레일: 32,768바이트 이하)
+
+  AGENTS.md ............... 발견 (정본 — CLAUDE.md의 @AGENTS.md 있음/없음) / 없음
 
   CHANGELOG.md ............ 발견 / 없음
   Retros/LESSONS.md ....... 발견 / 없음
@@ -284,17 +327,19 @@ Add missing bootstrap components to an existing project without touching what's 
 1. Missing `언어 설정` section → suggest adding
 2. Missing `행동 원칙` section → suggest adding
 3. Missing `작업 사이클` section → suggest adding
-4. Missing `체크리스트` section → suggest adding
+4. Missing `늘 지킬 규칙` or `이 일이면 → 연다` section → suggest adding (in the canonical file: `AGENTS.md` if present, else `CLAUDE.md`). Every `.claude/skills/<이름>/` should have one row there.
 5. Missing `하지 않는 것` section → suggest adding
 6. Missing `파일 맵` section, or `docs/index.md` not linked from it → suggest adding
 7. Missing files (`CHANGELOG.md`, `Retros/LESSONS.md`, `docs/index.md`) → create them
+8. `AGENTS.md` exists but `CLAUDE.md` has a `## 체크리스트` section → suggest moving it as a diff: rules every task needs → `AGENTS.md` 「늘 지킬 규칙」, task-specific rules → that task's skill or `docs/` spec + one row in 「이 일이면 → 연다」, dates·incident stories → the decision record. Do not move without approval.
+9. `AGENTS.md` exists but `CLAUDE.md` does not import it (`@AGENTS.md`) → suggest adding the import at the top.
 
 ## Important
 
 - Never overwrite existing files. Append or suggest changes.
 - All user-facing output should be in Korean.
 - Keep the CLAUDE.md template lean — 40-60 lines, not 600. The user grows it over time.
-- **CLAUDE.md size guardrail:** Target under 200 lines. If over 200, suggest pruning before adding. If over 300, refuse to add and flag for refactoring.
+- **Instruction file size guardrail:** Target under 200 lines per file **and** `CLAUDE.md`+`AGENTS.md` combined under 32,768 bytes (Codex default read limit 32KiB — a few very long lines slip past a line count). If over 200 lines or 32,768 bytes, suggest pruning before adding. If over 300 lines or 40,000 bytes, refuse to add and flag for refactoring.
 - The "하지 않는 것" section starts small (3-4 rules) and grows as lessons are learned. Max ~10 rules — beyond that, consolidate or split into `.claude/rules/`.
 - The bootstrap is opinionated but minimal. Don't add complexity the user didn't ask for.
 - If invoked inside a project that already has a sophisticated setup, acknowledge it and only suggest missing pieces.
