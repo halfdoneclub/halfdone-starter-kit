@@ -6,9 +6,16 @@
   - docs/: docs/index.md와 폴더별 index.md가 있고, 문서가 전부 등록됐는가      (지도 2·3층)
   - 기획 문서(docs/REQUEST·PRD·AGENT_DESIGN.md): 필수 칸이 비어 있지 않은가
   - 폴더 개수·이름은 검사하지 않는다 (새 폴더는 자유, 등록만 요구)
+0.2.0에서 더한 것 (자리 계약 — references/placement.md 3절):
+  - 정본 지침 파일(CLAUDE.md + AGENTS.md) 합산 바이트 한도(Codex 기본 읽기 한도 32KiB)
+  - CLAUDE.md가 `@AGENTS.md`를 불러오면 파일 맵을 AGENTS.md에서도 찾음
+  - 맨 위 HANDOFF.md도 검사, HANDOFF가 두 곳이면 FAIL
+  - AGENTS.md가 있는데 CLAUDE.md에 체크리스트 칸이 있으면 FAIL · 스킬 안내 표 · 같은 규칙 줄 두 번
+  - --print-memory-dir: 메모리 폴더 계산(autoMemoryDirectory → git 공용 폴더 → 경로 규칙)
 
 사용:
-  harness_check.py --project <폴더> [--memory <폴더>] [--keywords "a,b,c"]
+  harness_check.py --project <폴더> [--memory <폴더>] [--keywords "a,b,c"] [--rules-max-bytes N]
+  harness_check.py --project <폴더> --print-memory-dir
   harness_check.py --scan <상위폴더> [<상위폴더> ...]
 종료 코드: FAIL이 하나라도 있으면 1, 아니면 0.
 """
@@ -17,6 +24,7 @@ import datetime as dt
 import json
 import os
 import re
+import subprocess
 import sys
 import unicodedata
 
@@ -32,6 +40,8 @@ MEMORY_MAX_LINES = 200
 FRONTMATTER_CLOSE_WITHIN = 20
 PRUNE_DIRS = {"node_modules", "venv", ".venv", "__pycache__", "dist", "build", ".next", ".git", "archive", "_attic"}
 CLAUDE_MD_MAX_LINES = 200       # 공식 권장: "target under 200 lines per CLAUDE.md file"
+RULES_MAX_BYTES = 32768         # Codex 기본 project_doc_max_bytes(32KiB) — 줄 수만 세면 한 줄 수천 자 파일이 빠진다
+DUP_RULE_MIN_CHARS = 40         # 이보다 긴 `- ` 규칙 줄이 지침 파일·스킬에 두 번 나오면 FAIL
 PLANNER_DOCS = ("REQUEST.md", "PRD.md", "AGENT_DESIGN.md")
 PROBLEM_FIELDS = ("해결하는 문제", "성공 기준")
 HARNESS_FIELDS = ("프로젝트 성격", "검증 수단", "꼭 막을 것", "평가 방식")
@@ -70,34 +80,73 @@ def read_lines(path):
         return None
 
 
+def settings_files(project):
+    """autoMemoryDirectory를 찾을 설정 파일 — 공식 우선순위(local > project > user) 순서.
+    공식(memory.md): "It is read from any settings scope: user, project, local, policy, or `--settings`."
+    shortcut: 관리 정책(policy)·`--settings` 파일은 위치가 실행마다 달라 보지 않는다 — 쓰는 곳이 생기면 더한다."""
+    conf = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    return [(os.path.join(project, ".claude", "settings.local.json"), "settings.local.json"),
+            (os.path.join(project, ".claude", "settings.json"), ".claude/settings.json"),
+            (os.path.join(conf, "settings.json"), "사용자 settings.json")]
+
+
 def guess_memory_dir(project):
     project = os.path.abspath(project)
-    settings = os.path.join(project, ".claude", "settings.local.json")
-    try:
-        with open(settings, encoding="utf-8") as f:
-            val = json.load(f).get("autoMemoryDirectory", "")
+    for path, label in settings_files(project):
+        try:
+            with open(path, encoding="utf-8") as f:
+                val = json.load(f).get("autoMemoryDirectory", "")
+        except (OSError, ValueError, AttributeError):
+            continue
         if val:
             val = os.path.expanduser(val)
             if not os.path.isabs(val):
                 val = os.path.join(project, val)
-            return val, "settings.local.json autoMemoryDirectory"
-    except (OSError, ValueError, AttributeError):
-        pass
+            return val, f"{label} autoMemoryDirectory (명시 지정 — 폴더가 없어도 바꾸지 않는다)"
+    how = "기본 경로(~/.claude/projects)"
+    # 공식(memory.md): "The <project> path is derived from the git repository, so all worktrees and
+    # subdirectories within the same repo share one auto memory directory." → git 공용 폴더(.git)의 부모 기준
+    root = git_main_root(project)
+    if root:
+        project, how = root, "기본 경로(~/.claude/projects) · git 저장소 기준(작업 폴더끼리 같은 메모리)"
     # macOS 파일시스템은 한글을 NFD(자모 분리)로 돌려줄 수 있다 → NFC로 맞춰야 Claude Code 폴더명과 일치
     name = re.sub(r"[^A-Za-z0-9]", "-", unicodedata.normalize("NFC", project))
-    return os.path.expanduser(f"~/.claude/projects/{name}/memory"), "기본 경로(~/.claude/projects)"
+    return os.path.expanduser(f"~/.claude/projects/{name}/memory"), how
+
+
+def git_main_root(project):
+    """git 저장소면 공용 폴더(`--git-common-dir`)의 부모 = 본 작업 폴더. 아니거나 못 구하면 None."""
+    try:
+        r = subprocess.run(["git", "-C", project, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    common = r.stdout.strip().rstrip("/")
+    if r.returncode != 0 or os.path.basename(common) != ".git":
+        return None  # git 아님·옛 git·bare·하위 모듈 → 경로 규칙 그대로
+    return os.path.dirname(common)
 
 
 # ---------------- HANDOFF ----------------
+HANDOFF_PATHS = ("HANDOFF.md", ".claude/HANDOFF.md")  # 맨 위 파일이 있으면 그것이 프로젝트 자리 (placement.md 3절)
+
+
 def check_handoff(project, rep, max_age_days):
-    path = os.path.join(project, ".claude", "HANDOFF.md")
-    lines = read_lines(path)
-    rel = ".claude/HANDOFF.md"
-    info = {"lines": 0, "age": None}
-    if lines is None:
-        rep.add("PASS", "HANDOFF", "파일 없음 (다음 할 일 없음으로 간주)", rel)
-        return info
-    info["lines"] = len(lines)
+    found = [rel for rel in HANDOFF_PATHS if os.path.isfile(os.path.join(project, rel))]
+    if not found:
+        rep.add("PASS", "HANDOFF", "파일 없음 (다음 할 일 없음으로 간주)", " · ".join(HANDOFF_PATHS))
+        return {"lines": 0, "age": None}
+    if len(found) > 1:
+        rep.add("FAIL", "HANDOFF 두 곳", "맨 위 HANDOFF.md와 .claude/HANDOFF.md가 둘 다 있음 — 다음 세션이 둘 중 아무거나 믿는다. 하나로 합칠 것", " · ".join(found))
+    infos = [check_one_handoff(project, rel, rel == ".claude/HANDOFF.md", rep, max_age_days) for rel in found]
+    return infos[0]
+
+
+def check_one_handoff(project, rel, kit, rep, max_age_days):
+    """kit=False(맨 위 HANDOFF.md, 프로젝트 고유 꼴)면 날짜·길이만 FAIL, 킷 꼴 칸 문제는 WARN."""
+    lines = read_lines(os.path.join(project, rel)) or []
+    soft = "FAIL" if kit else "WARN"
+    info = {"lines": len(lines), "age": None}
     if len(lines) > HANDOFF_MAX_LINES:
         rep.add("FAIL", "HANDOFF 길이", f"{len(lines)}줄 > {HANDOFF_MAX_LINES}줄", rel)
     else:
@@ -124,7 +173,7 @@ def check_handoff(project, rep, max_age_days):
 
     done = [i for i, ln in enumerate(lines, 1) if re.search(r"^\s*[-*]\s*\[[xX]\]", ln)]
     if done:
-        rep.add("FAIL", "HANDOFF 완료 항목", f"[x] {len(done)}개 남음 — 삭제해야 함", f"{rel}:{','.join(map(str, done[:8]))}")
+        rep.add(soft, "HANDOFF 완료 항목", f"[x] {len(done)}개 남음 — 삭제해야 함", f"{rel}:{','.join(map(str, done[:8]))}")
     else:
         rep.add("PASS", "HANDOFF 완료 항목", "[x] 0개", rel)
 
@@ -144,7 +193,7 @@ def check_handoff(project, rep, max_age_days):
     if any(re.match(r"^\s*[-*]\s*\[ \]", ln) for ln in lines):
         start = next((i for i, ln in enumerate(lines, 1) if re.match(r"^#{2}\s+지난 세션", ln)), None)
         if start is None:
-            rep.add("FAIL", "HANDOFF 지난 세션", "「## 지난 세션」 칸 없음 — 하던 일·끝낸 것·멈춘 곳·첫 행동을 적어야 함", f"{rel}:1")
+            rep.add(soft, "HANDOFF 지난 세션", "「## 지난 세션」 칸 없음 — 하던 일·끝낸 것·멈춘 곳·첫 행동을 적어야 함", f"{rel}:1")
         else:
             nxt = next((i for i, ln in enumerate(lines, 1) if i > start and re.match(r"^#{1,2}\s+", ln)), len(lines) + 1)
             body = lines[start:nxt - 1]
@@ -155,7 +204,7 @@ def check_handoff(project, rep, max_age_days):
                 if hit is None or not re.search(r"[:：]\s*\S", hit.split(name, 1)[1]):
                     lack.append(name)
             if lack:
-                rep.add("FAIL", "HANDOFF 지난 세션", f"{'·'.join(lack)} 비어 있음", f"{rel}:{start}")
+                rep.add(soft, "HANDOFF 지난 세션", f"{'·'.join(lack)} 비어 있음", f"{rel}:{start}")
             else:
                 rep.add("PASS", "HANDOFF 지난 세션", "하던 일·끝낸 것·첫 행동 있음", f"{rel}:{start}")
 
@@ -175,14 +224,14 @@ def check_handoff(project, rep, max_age_days):
             missing.append((lines[h - 1].lstrip("# ").strip()[:40], h, lack))
     if missing:
         for t, l, lack in missing:
-            rep.add("FAIL", "HANDOFF 맥락 칸", f"'{t}'에 {'·'.join(lack)} 없음 — 할 일만 있으면 다음 세션이 이유를 모름", f"{rel}:{l}")
+            rep.add(soft, "HANDOFF 맥락 칸", f"'{t}'에 {'·'.join(lack)} 없음 — 할 일만 있으면 다음 세션이 이유를 모름", f"{rel}:{l}")
     elif bounds:
         rep.add("PASS", "HANDOFF 맥락 칸", "할 일 있는 트랙 모두 목표·읽는 순서 있음", rel)
 
     over = [(t, l, counts[(t, l)]) for t, l in order if counts[(t, l)] > HANDOFF_MAX_TODO_PER_TRACK]
     if over:
         for t, l, c in over:
-            rep.add("FAIL", "HANDOFF 트랙당 할 일", f"'{t}' 미완료 {c}개 > {HANDOFF_MAX_TODO_PER_TRACK}", f"{rel}:{l}")
+            rep.add(soft, "HANDOFF 트랙당 할 일", f"'{t}' 미완료 {c}개 > {HANDOFF_MAX_TODO_PER_TRACK}", f"{rel}:{l}")
     else:
         rep.add("PASS", "HANDOFF 트랙당 할 일", f"트랙 {len(order)}개, 모두 ≤{HANDOFF_MAX_TODO_PER_TRACK}", rel)
     return info
@@ -345,19 +394,24 @@ def check_keywords(project, mem, state_text, keywords, rep):
 
     for p in iter_md(mem):
         sources.append((f"메모리:{os.path.basename(p)}", "\n".join(read_lines(p) or []), fresh(p)))
-    ho = read_lines(os.path.join(project, ".claude", "HANDOFF.md"))
-    if ho is not None:
-        sources.append(("HANDOFF", "\n".join(ho), True))
+    for rel in HANDOFF_PATHS:
+        ho = read_lines(os.path.join(project, rel))
+        if ho is not None:
+            sources.append((rel, "\n".join(ho), True))
     if state_text:
         sources.append(("CHANGELOG 현재 상태", state_text, True))
-    clp = os.path.join(project, "CLAUDE.md")
-    cl = read_lines(clp)
-    if cl is not None:
-        sources.append(("CLAUDE.md", "\n".join(cl), fresh(clp)))
-    for p in iter_md(os.path.join(project, "docs", "research")):
-        sources.append((f"docs/research/{os.path.basename(p)}", "\n".join(read_lines(p) or []), fresh(p)))
+    # 정본 지침 파일·결정 기록 — 결정만 생긴 세션은 DECISIONS.md에만 남는다
+    for rel in ("CLAUDE.md", "AGENTS.md", "DECISIONS.md"):
+        p = os.path.join(project, rel)
+        cl = read_lines(p)
+        if cl is not None:
+            sources.append((rel, "\n".join(cl), fresh(p)))
+    for sub in ("research", "decisions"):
+        for p in iter_md(os.path.join(project, "docs", sub)):
+            sources.append((f"docs/{sub}/{os.path.basename(p)}", "\n".join(read_lines(p) or []), fresh(p)))
+    where_all = "메모리·HANDOFF·현재 상태·CLAUDE.md·AGENTS.md·DECISIONS.md·docs/research·docs/decisions"
     if not sources:
-        rep.add("FAIL", "키워드 검색", "검색할 파일이 하나도 없음 (메모리·HANDOFF·현재 상태·CLAUDE.md·docs/research)", project)
+        rep.add("FAIL", "키워드 검색", f"검색할 파일이 하나도 없음 ({where_all})", project)
         return
     for kw in keywords:
         low = kw.lower()
@@ -370,7 +424,7 @@ def check_keywords(project, mem, state_text, keywords, rep):
             else:
                 rep.add("WARN", f"키워드 '{kw}'", "옛 파일에서만 찾음 — 이번 세션 내용이 기록됐는지 확인", shown)
         else:
-            rep.add("FAIL", f"키워드 '{kw}'", "어디에도 없음 — 다음 세션이 못 찾음", "메모리·HANDOFF·현재 상태·CLAUDE.md·docs/research")
+            rep.add("FAIL", f"키워드 '{kw}'", "어디에도 없음 — 다음 세션이 못 찾음", where_all)
 
 
 # ---------------- 지도·CLAUDE.md·기획 문서 (hfd 추가) ----------------
@@ -411,30 +465,144 @@ def section(lines, title):
     return start + 1, body
 
 
-def check_claude_md(project, rep):
-    path = next((p for p in (os.path.join(project, "CLAUDE.md"), os.path.join(project, ".claude", "CLAUDE.md")) if os.path.isfile(p)), None)
-    if not path:
+def rules_files(project):
+    """정본 지침 파일 [(rel, 절대경로, 줄)] — CLAUDE.md(또는 .claude/CLAUDE.md), AGENTS.md 중 있는 것."""
+    out = []
+    cl = next((p for p in (os.path.join(project, "CLAUDE.md"), os.path.join(project, ".claude", "CLAUDE.md")) if os.path.isfile(p)), None)
+    for p in (cl, os.path.join(project, "AGENTS.md")):
+        if p and os.path.isfile(p):
+            out.append((os.path.relpath(p, project), p, read_lines(p) or []))
+    return out
+
+
+def imports_agents(lines):
+    return any(ln.strip() in ("@AGENTS.md", "@./AGENTS.md") for ln in lines)
+
+
+def check_claude_md(project, rep, max_bytes=RULES_MAX_BYTES):
+    files = rules_files(project)
+    if not files:
         rep.add("WARN", "CLAUDE.md", "없음 — /hfd:bootstrap으로 만들 수 있음", "CLAUDE.md")
         return
-    rel = os.path.relpath(path, project)
-    lines = read_lines(path) or []
-    if len(lines) > CLAUDE_MD_MAX_LINES:
-        rep.add("FAIL", "CLAUDE.md 길이", f"{len(lines)}줄 > {CLAUDE_MD_MAX_LINES}줄 (공식 권장) — 특정 파일용 규칙은 .claude/rules/, 가끔 쓰는 자료는 스킬로", rel)
+    for rel, _, lines in files:
+        label = "CLAUDE.md" if rel != "AGENTS.md" else "AGENTS.md"
+        if len(lines) > CLAUDE_MD_MAX_LINES:
+            rep.add("FAIL", f"{label} 길이", f"{len(lines)}줄 > {CLAUDE_MD_MAX_LINES}줄 (공식 권장) — 특정 파일용 규칙은 .claude/rules/, 가끔 쓰는 자료는 스킬로", rel)
+        else:
+            rep.add("PASS", f"{label} 길이", f"{len(lines)}줄", rel)
+    total = sum(os.path.getsize(p) for _, p, _ in files)
+    names = " + ".join(rel for rel, _, _ in files)
+    if total > max_bytes:
+        rep.add("FAIL", "지침 파일 크기", f"{names} 합산 {total:,}바이트 > {max_bytes:,} (Codex 기본 읽기 한도 32KiB) — 일의 순서는 스킬로, 규격은 docs/로, 결정 이유는 DECISIONS로", names)
     else:
-        rep.add("PASS", "CLAUDE.md 길이", f"{len(lines)}줄", rel)
-    head, body = section(lines, "파일 맵")
-    if head is None:
-        rep.add("FAIL", "CLAUDE.md 파일 맵", "「## 파일 맵」 칸 없음 — 지도 1층이 없어 에이전트가 문서 위치를 모름", rel)
+        rep.add("PASS", "지침 파일 크기", f"{names} 합산 {total:,}바이트 ≤ {max_bytes:,}", names)
+
+    claude = next(((rel, p, ln) for rel, p, ln in files if rel != "AGENTS.md"), None)
+    agents = next(((rel, p, ln) for rel, p, ln in files if rel == "AGENTS.md"), None)
+    if claude and agents and any(re.match(r"^##\s+체크리스트", ln) for ln in claude[2]):
+        rep.add("FAIL", "CLAUDE.md 체크리스트 칸", "AGENTS.md가 있는데 CLAUDE.md에 「## 체크리스트」 칸 — Codex가 못 읽는다. 늘 지킬 규칙은 AGENTS.md로, 일의 순서는 스킬로 옮기고 「이 일이면 → 연다」 표에 한 줄", claude[0])
+    # 파일 맵을 찾을 파일: CLAUDE.md → (`@AGENTS.md`로 불러오거나 CLAUDE.md가 없으면) AGENTS.md
+    search = [claude] if claude else []
+    if agents and (not claude or imports_agents(claude[2])):
+        search.append(agents)
+    maps = []  # (rel, 제목 줄, 링크) — 두 파일 모두의 파일 맵 칸을 합쳐 본다
+    for rel, path, lines in search:
+        head, body = section(lines, "파일 맵")
+        if head is not None:
+            maps.append((rel, head, local_links([ln for _, ln in body], os.path.dirname(path))))
+    if not maps:
+        rep.add("FAIL", "CLAUDE.md 파일 맵", "「## 파일 맵」 칸 없음 — 지도 1층이 없어 에이전트가 문서 위치를 모름", " · ".join(r for r, _, _ in search))
         return
-    links = local_links([ln for _, ln in body], os.path.dirname(path))
+    where = " · ".join(f"{r}:{h}" for r, h, _ in maps)
+    links = [lk for _, _, ls in maps for lk in ls]
     broken = [t for _, t, p in links if not os.path.exists(p)]
     if broken:
-        rep.add("FAIL", "CLAUDE.md 파일 맵 링크", "깨진 링크: " + ", ".join(broken[:6]), f"{rel}:{head}")
+        rep.add("FAIL", "CLAUDE.md 파일 맵 링크", "깨진 링크: " + ", ".join(broken[:6]), where)
     else:
-        rep.add("PASS", "CLAUDE.md 파일 맵 링크", f"링크 {len(links)}개 모두 존재", f"{rel}:{head}")
+        rep.add("PASS", "CLAUDE.md 파일 맵 링크", f"링크 {len(links)}개 모두 존재", where)
     docs_index = os.path.join(project, "docs", "index.md")
     if os.path.isfile(docs_index) and not any(p == os.path.normpath(docs_index) for _, _, p in links):
-        rep.add("FAIL", "CLAUDE.md 파일 맵", "docs/index.md가 파일 맵에 없음 — 지도 1층에서 2층으로 못 내려감", f"{rel}:{head}")
+        rep.add("FAIL", "CLAUDE.md 파일 맵", "docs/index.md가 파일 맵에 없음 — 지도 1층에서 2층으로 못 내려감", where)
+
+
+def project_skills(project):
+    """[(이름, SKILL.md 경로)] — .claude/skills/<이름>/SKILL.md 가 있는 것만."""
+    root = os.path.join(project, ".claude", "skills")
+    if not os.path.isdir(root):
+        return []
+    return [(d, os.path.join(root, d, "SKILL.md")) for d in sorted(os.listdir(root))
+            if os.path.isfile(os.path.join(root, d, "SKILL.md"))]
+
+
+def canonical_rules_file(project):
+    """정본 지침 파일 (rel, 경로, 줄) — AGENTS.md가 있으면 AGENTS.md, 없으면 CLAUDE.md (placement.md 2절)."""
+    files = rules_files(project)
+    return next((f for f in files if f[0] == "AGENTS.md"), files[0] if files else None)
+
+
+def check_skill_index(project, rep):
+    """「이 일이면 → 이걸 연다」 안내 — 스킬마다 정본 지침 파일의 표 행(`|` 줄)에 `이름`(백틱)이 있어야 열린다."""
+    skills = project_skills(project)
+    canon = canonical_rules_file(project)
+    if not skills or not canon:
+        return
+    rel, _, lines = canon
+    rows = "\n".join(ln for ln in lines if ln.lstrip().startswith("|"))
+    missing = [n for n, _ in skills if f"`{n}`" not in rows]
+    if missing:
+        rep.add("FAIL", "스킬 안내 표", f".claude/skills/ 스킬 {len(skills)}개 중 {len(missing)}개가 {rel} 「이 일이면 → 연다」 표 행에 없음: {', '.join(missing[:8])} — 표에 `이름` 한 줄씩", rel)
+    else:
+        rep.add("PASS", "스킬 안내 표", f"스킬 {len(skills)}개 모두 {rel} 표 행에 있음", rel)
+
+
+def rule_lines(lines, headings=False):
+    """코드 블록 밖의 `- ` 줄을 공백 정리해 (줄번호, 본문)으로. 체크박스 `[ ]`는 떼고 센다.
+    headings=True면 `##`~`####` 제목 줄도 센다(결정 기록 — 같은 결정을 두 번 넣으면 제목이 겹친다)."""
+    out, fence = [], False
+    for i, ln in enumerate(lines, 1):
+        if ln.lstrip().startswith("```"):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        if headings and re.match(r"^#{2,4}\s+\S", ln):
+            out.append((i, re.sub(r"\s+", " ", ln).strip()))
+            continue
+        m = re.match(r"^\s*-\s+(?:\[[ xX]\]\s+)?(.*)$", ln)
+        if not m:
+            continue
+        body = re.sub(r"\s+", " ", m.group(1)).strip()
+        if len(body) > DUP_RULE_MIN_CHARS:
+            out.append((i, body))
+    return out
+
+
+def check_dup_rules(project, rep):
+    """같은 규칙·결정 줄이 두 번 — 두 번째 마무리가 같은 규칙·결정을 다시 더한 흔적.
+    지침 파일·맨 위 DECISIONS.md 안팎의 중복, 그리고 그 줄이 스킬에 또 나오는 것을 센다."""
+    files = rules_files(project)
+    if not files:
+        return
+    seen = {}
+    for rel, _, lines in files:
+        for i, body in rule_lines(lines):
+            seen.setdefault(body, []).append(f"{rel}:{i}")
+    dec = read_lines(os.path.join(project, "DECISIONS.md"))
+    if dec is not None:
+        for i, body in rule_lines(dec, headings=True):
+            seen.setdefault(body, []).append(f"DECISIONS.md:{i}")
+    rule_bodies = set(seen)
+    for name, p in project_skills(project):
+        rel = os.path.relpath(p, project)
+        for i, body in rule_lines(read_lines(p) or []):
+            if body in rule_bodies:  # 스킬끼리 겹치는 것은 보지 않는다 — 지침 파일이 낀 것만
+                seen[body].append(f"{rel}:{i}")
+    dups = [(b, w) for b, w in seen.items() if len(w) > 1]
+    if dups:
+        b, w = dups[0]
+        rep.add("FAIL", "같은 규칙 줄", f"{len(dups)}줄이 두 번 이상 나옴 — 예: 「{b[:40]}…」 ({', '.join(w[:3])}). 하나만 남기고 나머지는 그 자리를 가리키는 한 줄로", w[0])
+    else:
+        rep.add("PASS", "같은 규칙 줄", "지침 파일·결정 기록·스킬 사이 중복 규칙·결정 줄 없음", " · ".join(r for r, _, _ in files))
 
 
 def check_docs_map(project, rep):
@@ -515,16 +683,20 @@ def check_user_verbatim(project, rep):
     fresh = [f for f in files if time.time() - os.path.getmtime(f) < 86400]
     if fresh:
         rep.add("PASS", "사용자 원문", f"{len(fresh)}개 (최근 1일)", os.path.relpath(fresh[0], project))
-    else:
+    elif os.path.isdir(os.path.join(project, "docs", "references")):
         rep.add("FAIL", "사용자 원문", "최근 1일 안에 만든 `docs/references/<날짜>-user-verbatim.md` 없음 — wrap 1단계 f)", "docs/references/")
+    else:  # 원문 폴더를 쓰지 않는 작은 프로젝트 — 억지로 만들게 하지 않는다
+        rep.add("WARN", "사용자 원문", "docs/references/ 없음 — 이 프로젝트는 원문 파일을 쓰지 않는 것으로 보고 넘어감", "docs/references/")
 
 
-def run_project(project, mem, keywords, max_age_days):
+def run_project(project, mem, keywords, max_age_days, rules_max_bytes=RULES_MAX_BYTES):
     rep = Report()
     h = check_handoff(project, rep, max_age_days)
     c, state_text = check_changelog(project, rep)
     m = check_memory(mem, rep)
-    check_claude_md(project, rep)
+    check_claude_md(project, rep, rules_max_bytes)
+    check_skill_index(project, rep)
+    check_dup_rules(project, rep)
     check_docs_map(project, rep)
     check_planner_docs(project, rep)
     if keywords:  # wrap 실행(키워드 있음)일 때만. --scan은 옛 프로젝트 기준선이라 제외
@@ -542,7 +714,7 @@ def find_projects(roots):
             continue
         for d, dirs, files in os.walk(root):
             dirs[:] = sorted(x for x in dirs if x not in PRUNE_DIRS and not x.startswith("."))
-            if "CHANGELOG.md" in files or os.path.isfile(os.path.join(d, ".claude", "HANDOFF.md")):
+            if "CHANGELOG.md" in files or any(os.path.isfile(os.path.join(d, r)) for r in HANDOFF_PATHS):
                 found.append(d)
     return found
 
@@ -550,7 +722,7 @@ def find_projects(roots):
 def scan(roots):
     projects = find_projects(roots)
     if not projects:
-        print("대상 프로젝트를 하나도 찾지 못함 (CHANGELOG.md 또는 .claude/HANDOFF.md 있는 폴더). 경로를 확인하세요.")
+        print("대상 프로젝트를 하나도 찾지 못함 (CHANGELOG.md 또는 HANDOFF.md·.claude/HANDOFF.md 있는 폴더). 경로를 확인하세요.")
         return 1
     home = os.path.expanduser("~")
     print(f"점검 대상 {len(projects)}곳 (수정 없음, HANDOFF 날짜 기준 {SCAN_HANDOFF_STALE_DAYS}일)\n")
@@ -577,6 +749,8 @@ def main():
     ap.add_argument("--memory")
     ap.add_argument("--keywords", default="")
     ap.add_argument("--scan", nargs="+", metavar="ROOT")
+    ap.add_argument("--rules-max-bytes", type=int, default=RULES_MAX_BYTES, help="CLAUDE.md+AGENTS.md 합산 바이트 한도 (기본 32768)")
+    ap.add_argument("--print-memory-dir", action="store_true", help="메모리 폴더만 계산해 출력하고 끝냄")
     a = ap.parse_args()
     if a.scan:
         sys.exit(scan(a.scan))
@@ -590,9 +764,12 @@ def main():
         mem, how = os.path.abspath(os.path.expanduser(a.memory)), "--memory 인자"
     else:
         mem, how = guess_memory_dir(project)
+    if a.print_memory_dir:
+        print(mem)
+        sys.exit(0)
     keywords = [k.strip() for k in a.keywords.split(",") if k.strip()]
     print(f"프로젝트: {project}\n메모리: {mem} ({how})\n키워드: {', '.join(keywords) or '(없음)'}\n")
-    rep, _ = run_project(project, mem, keywords, HANDOFF_MAX_AGE_DAYS)
+    rep, _ = run_project(project, mem, keywords, HANDOFF_MAX_AGE_DAYS, a.rules_max_bytes)
     if not keywords:
         rep.add("WARN", "키워드 검색", "--keywords 없음 — 다음 세션이 찾을 수 있는지 확인 안 함", "")
     rep.print_table()
