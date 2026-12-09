@@ -12,7 +12,7 @@ description: 세션 마무리 — 대화에만 있는 조사 결론·결정 이�
 ## 인자
 
 - 없음: 전체 수행 (0~11단계)
-- `quick`: 1b·1d·8 생략. 나머지 전부 수행. **9단계 검사 게이트는 생략 불가.**
+- `quick`: 1d·8 생략, 1b는 새 결정이 없을 때만 생략(**새 결정이 있으면 1b는 한다**). 나머지 전부 수행. **9단계 검사 게이트는 생략 불가.**
 - 이번 세션에 바뀐 파일이 하나도 없고 **결정·조사 결론·반복 규칙도 생기지 않았으면** "변경 사항 없음. 정리할 것이 없습니다."로 끝낸다. 파일은 안 바뀌고 결정만 생긴 세션은 1단계 b)를 한다.
 
 ## 공통 규칙
@@ -23,7 +23,7 @@ description: 세션 마무리 — 대화에만 있는 조사 결론·결정 이�
 - CHANGELOG.md·MEMORY.md에는 Write 금지, **Edit만** (다른 부분 보존).
 - 시크릿 값·환경변수 값은 어디에도 적지 않는다. 이름·위치만.
 - `.codex/HANDOFF.md` 등 다른 에이전트 전용 파일은 사용자가 요청하지 않는 한 읽지도 고치지도 않는다.
-  **단 `AGENTS.md`는 다른 에이전트 파일이 아니라 정본일 수 있다** — `CLAUDE.md`가 `@AGENTS.md`를 불러오거나 `CLAUDE.md`가 없으면 `AGENTS.md`가 정본 지침 파일이다. 늘 지킬 규칙·「이 일이면 → 연다」 표는 거기에 쓴다.
+  **단 `AGENTS.md`는 다른 에이전트 파일이 아니라 정본이다** — `AGENTS.md`가 있으면 `AGENTS.md`가 정본 지침 파일이다(`placement.md` 2절과 같음). 늘 지킬 규칙·「이 일이면 → 연다」 표는 거기에 쓴다.
 - **자리는 자리 계약(`placement.md` 3절)을 따르고, 프로젝트가 이미 쓰는 자리가 있으면 그것을 따른다** — 맨 위 `HANDOFF.md`·`DECISIONS.md`가 있으면 그 파일과 그 꼴.
 - **Claude만 쓰는 작은 프로젝트에 `AGENTS.md`·`Retros/LESSONS.md`·HANDOFF·원문 파일(`docs/references/`)을 억지로 만들지 않는다.** 넣을 내용이 생겼을 때만 만든다.
 - 사용자 되묻기는 꼭 필요한 곳(4단계 날짜 로그 처리, 8단계 승급, 10단계 main push)에서만.
@@ -32,19 +32,21 @@ description: 세션 마무리 — 대화에만 있는 조사 결론·결정 이�
 
 ## 0. 대상 확정
 
-1. **작업 폴더 목록** = 이번 세션에서 실제로 파일을 만들거나 고친 프로젝트. 열린 폴더가 아니다.
-   판정: 대화에 나온 Write/Edit 경로 + 각 후보에서 `git status --short`. 프로젝트 루트 = 그 경로 위쪽에서
+1. **작업 폴더 목록** = 이번 세션에서 실제로 파일을 만들거나 고친 프로젝트 + **파일은 안 고쳤어도 결정·조사 결론·반복 규칙만 생긴 프로젝트도** 넣는다(그 결정·규칙이 가리키는 프로젝트). 열린 폴더가 아니다.
+   판정: 대화에 나온 Write/Edit 경로 + 각 후보에서 `git status --short` + 1단계 a)·b)·c) 후보가 가리키는 프로젝트. 프로젝트 루트 = 그 경로 위쪽에서
    `CHANGELOG.md`·`CLAUDE.md`·`AGENTS.md`·`.git` 중 하나가 있는 가장 가까운 폴더.
 2. 프로젝트마다 확정해 적어 둔다:
    - **메모리 폴더**: 검사기로 계산한다 — `python3 "${CLAUDE_PLUGIN_ROOT}/skills/harness/scripts/harness_check.py" --project "<작업 폴더>" --print-memory-dir`
-     순서: ① `<프로젝트>/.claude/settings.local.json`의 `autoMemoryDirectory`(`~`는 `$HOME`으로 확장)
+     순서: ① `autoMemoryDirectory` 명시 지정 — 설정 우선순위대로 `<프로젝트>/.claude/settings.local.json` → `<프로젝트>/.claude/settings.json` → 사용자 `~/.claude/settings.json`(`~`는 `$HOME`으로 확장. 공식: "It is read from any settings scope")
      → ② git 저장소면 `git rev-parse --path-format=absolute --git-common-dir`의 부모(본 작업 폴더) 기준 — 같은 저장소의 작업 폴더(worktree)들이 같은 메모리를 쓴다(공식: "all worktrees and subdirectories within the same repo share one auto memory directory")
      → ③ `~/.claude/projects/<그 절대경로의 영숫자 아닌 글자를 전부 '-'로 바꾼 이름>/memory/`
      (예: `/Users/a/★ A.I/x_y` → `-Users-a---A-I-x-y`. 한글도 한 글자당 `-` 하나, 경로는 NFC로 맞춘 뒤 계산).
-     **계산한 폴더가 실제로 있는지 `ls -d`로 확인한다.** 없으면 `ls ~/.claude/projects | grep <프로젝트명 영문 조각>`으로
+     **①의 명시 지정이면 다른 폴더를 찾지 않는다** — 없으면 그 경로에 만든다.
+     ②·③으로 계산했으면 실제로 있는지 `ls -d`로 확인한다. 없으면 `ls ~/.claude/projects | grep <프로젝트명 영문 조각>`으로
      실제 폴더를 찾아 쓴다. 그래도 없을 때만 새로 만든다(엉뚱한 새 폴더에 쓰지 않기 위해).
    - git 저장소인지(`git rev-parse --show-toplevel`), 원격 있는지(`git remote -v`), 현재 브랜치.
-   - **정본 지침 파일**: `AGENTS.md`가 있고 `CLAUDE.md`가 `@AGENTS.md`를 불러오면(또는 `CLAUDE.md`가 없으면) `AGENTS.md`, 아니면 `CLAUDE.md`.
+   - **정본 지침 파일**: `AGENTS.md`가 있으면 `AGENTS.md`, 없으면 `CLAUDE.md`(있는지로만 정한다).
+     `AGENTS.md`가 있는데 `CLAUDE.md`에 `@AGENTS.md` 줄이 없으면 정본은 그대로 `AGENTS.md`로 두고, 보고에 「`CLAUDE.md` 맨 위에 `@AGENTS.md`를 넣자고 알린다」 — 넣는 것은 사용자 확인 뒤(그 전까지 Claude는 `AGENTS.md`를 못 읽을 수 있다).
    - **HANDOFF 자리**: 맨 위 `HANDOFF.md`가 있으면 그것, 없으면 `.claude/HANDOFF.md`. **두 곳 다 있으면 어느 쪽도 덮어쓰지 않고 사용자에게 알린다**(검사기도 FAIL).
    - **결정 자리**: 맨 위 `DECISIONS.md`가 있으면 그것, 없으면 `docs/decisions/`.
 3. 열린 폴더 ≠ 작업 폴더면 **기록은 작업 폴더에만** 쓴다. 열린 폴더 쪽 파일은 건드리지 않고,

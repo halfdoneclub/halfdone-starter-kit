@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,9 +22,18 @@ LESSONS = """# 교훈
 ### 살아 있는 교훈 #coding
 지금도 지키는 것.
 
-### 옛 교훈 #coding
-예전 방식.
-- 바뀜: 2026-12-09 없앴다 — 새 규칙으로 대체
+### 중복 요청 교훈 #coding
+중복 요청을 없앴다. 요청 ID로 재시도를 차단한다.
+
+### 부분 취소선 교훈 #coding
+~~옛 이름~~ 새 이름으로 부른다.
+
+### 제목표식 교훈 (바뀜) #coding
+예전 방식 하나.
+
+### 줄머리표식 교훈 #coding
+예전 방식 둘.
+- 바뀜: 2026-12-09 새 규칙으로 대체
 """
 
 
@@ -47,9 +57,23 @@ CASES = [
     ("HANDOFF 두 곳이면 경고", {"HANDOFF.md": HANDOFF, ".claude/HANDOFF.md": HANDOFF.replace("맨위", "킷자리")},
      ["<handoff-conflict>", "맨위핸드오프내용"], ["킷자리핸드오프내용"]),
     ("킷 자리 .claude/HANDOFF.md만 있어도 주입(기존 동작)", {".claude/HANDOFF.md": HANDOFF}, ["맨위핸드오프내용", "Last session"], []),
-    ("사람 없는 자동화 — 질문·강제 문구 없음", {"HANDOFF.md": HANDOFF}, ["do that task right away"], ["Where should we start", "MANDATORY"]),
-    ("없앤 교훈은 주입 안 함", {"Retros/LESSONS.md": LESSONS}, ["살아 있는 교훈"], ["옛 교훈"]),
+    ("사람 없는 자동화 — 질문·강제 문구 없음", {"HANDOFF.md": HANDOFF}, ["do that task right away", "never ask anything"],
+     ["Where should we start", "MANDATORY"]),
+    ("교훈: 일반 낱말 「없앴다」·부분 ~~ 는 그대로 주입(오탐 없음)", {"Retros/LESSONS.md": LESSONS},
+     ["살아 있는 교훈", "중복 요청 교훈", "부분 취소선 교훈"], []),
+    ("교훈: 제목 「(바뀜)」 표식은 뺌", {"Retros/LESSONS.md": LESSONS}, ["살아 있는 교훈"], ["제목표식 교훈"]),
+    ("교훈: 줄 머리 `- 바뀜` 표식은 뺌", {"Retros/LESSONS.md": LESSONS}, ["살아 있는 교훈"], ["줄머리표식 교훈"]),
 ]
+
+
+def unconditional_questions(out: str) -> list[str]:
+    """질문하라는 줄은 「사람이 있을 때」 조건과 함께여야 한다 — 무인 실행 금지 줄과 충돌하지 않게(⑫)."""
+    lines = out.splitlines()
+    bad = []
+    for i, ln in enumerate(lines):
+        if re.search(r"\bask\b", ln, re.I) and "never ask" not in ln and "person is present" not in " ".join(lines[i:i + 2]):
+            bad.append(ln)
+    return bad
 
 
 def main() -> int:
@@ -59,7 +83,12 @@ def main() -> int:
         miss = [w for w in want if w not in out] + [f"(없어야 함) {u}" for u in unwanted if u in out]
         bad += bool(miss)
         print(("PASS " if not miss else "FAIL ") + name + ("" if not miss else f"  — {miss}"))
-    print(f"\n{len(CASES) - bad}/{len(CASES)} 통과")
+    stray = unconditional_questions(hook({"HANDOFF.md": HANDOFF}))
+    bad += bool(stray)
+    print(("PASS " if not stray else "FAIL ") + "질문 지시는 「사람이 있고 첫 말에 일이 없을 때」 조건과 함께만"
+          + ("" if not stray else f"  — {stray}"))
+    total = len(CASES) + 1
+    print(f"\n{total - bad}/{total} 통과")
     return 1 if bad else 0
 
 

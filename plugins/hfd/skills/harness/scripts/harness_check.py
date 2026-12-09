@@ -80,19 +80,29 @@ def read_lines(path):
         return None
 
 
+def settings_files(project):
+    """autoMemoryDirectory를 찾을 설정 파일 — 공식 우선순위(local > project > user) 순서.
+    공식(memory.md): "It is read from any settings scope: user, project, local, policy, or `--settings`."
+    shortcut: 관리 정책(policy)·`--settings` 파일은 위치가 실행마다 달라 보지 않는다 — 쓰는 곳이 생기면 더한다."""
+    conf = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    return [(os.path.join(project, ".claude", "settings.local.json"), "settings.local.json"),
+            (os.path.join(project, ".claude", "settings.json"), ".claude/settings.json"),
+            (os.path.join(conf, "settings.json"), "사용자 settings.json")]
+
+
 def guess_memory_dir(project):
     project = os.path.abspath(project)
-    settings = os.path.join(project, ".claude", "settings.local.json")
-    try:
-        with open(settings, encoding="utf-8") as f:
-            val = json.load(f).get("autoMemoryDirectory", "")
+    for path, label in settings_files(project):
+        try:
+            with open(path, encoding="utf-8") as f:
+                val = json.load(f).get("autoMemoryDirectory", "")
+        except (OSError, ValueError, AttributeError):
+            continue
         if val:
             val = os.path.expanduser(val)
             if not os.path.isabs(val):
                 val = os.path.join(project, val)
-            return val, "settings.local.json autoMemoryDirectory"
-    except (OSError, ValueError, AttributeError):
-        pass
+            return val, f"{label} autoMemoryDirectory (명시 지정 — 폴더가 없어도 바꾸지 않는다)"
     how = "기본 경로(~/.claude/projects)"
     # 공식(memory.md): "The <project> path is derived from the git repository, so all worktrees and
     # subdirectories within the same repo share one auto memory directory." → git 공용 폴더(.git)의 부모 기준
@@ -524,30 +534,42 @@ def project_skills(project):
             if os.path.isfile(os.path.join(root, d, "SKILL.md"))]
 
 
-def check_skill_index(project, rep):
-    """「이 일이면 → 이걸 연다」 안내 — 스킬이 있는데 정본 지침 파일에 이름이 하나도 없으면 열릴 길이 없다."""
-    skills = project_skills(project)
+def canonical_rules_file(project):
+    """정본 지침 파일 (rel, 경로, 줄) — AGENTS.md가 있으면 AGENTS.md, 없으면 CLAUDE.md (placement.md 2절)."""
     files = rules_files(project)
-    if not skills or not files:
+    return next((f for f in files if f[0] == "AGENTS.md"), files[0] if files else None)
+
+
+def check_skill_index(project, rep):
+    """「이 일이면 → 이걸 연다」 안내 — 스킬마다 정본 지침 파일의 표 행(`|` 줄)에 `이름`(백틱)이 있어야 열린다."""
+    skills = project_skills(project)
+    canon = canonical_rules_file(project)
+    if not skills or not canon:
         return
-    text = "\n".join("\n".join(ln) for _, _, ln in files)
-    named = [n for n, _ in skills if n in text]
-    where = " · ".join(r for r, _, _ in files)
-    if not named:
-        rep.add("FAIL", "스킬 안내 표", f".claude/skills/ 스킬 {len(skills)}개({', '.join(n for n, _ in skills[:5])})가 정본 지침 파일에 하나도 안 나옴 — 「이 일이면 → 연다」 표에 한 줄씩", where)
+    rel, _, lines = canon
+    rows = "\n".join(ln for ln in lines if ln.lstrip().startswith("|"))
+    missing = [n for n, _ in skills if f"`{n}`" not in rows]
+    if missing:
+        rep.add("FAIL", "스킬 안내 표", f".claude/skills/ 스킬 {len(skills)}개 중 {len(missing)}개가 {rel} 「이 일이면 → 연다」 표 행에 없음: {', '.join(missing[:8])} — 표에 `이름` 한 줄씩", rel)
     else:
-        rep.add("PASS", "스킬 안내 표", f"스킬 {len(skills)}개 중 {len(named)}개가 지침 파일에 나옴", where)
+        rep.add("PASS", "스킬 안내 표", f"스킬 {len(skills)}개 모두 {rel} 표 행에 있음", rel)
 
 
-def rule_lines(lines):
-    """코드 블록 밖의 `- ` 줄을 공백 정리해 (줄번호, 본문)으로. 체크박스 `[ ]`는 떼고 센다."""
+def rule_lines(lines, headings=False):
+    """코드 블록 밖의 `- ` 줄을 공백 정리해 (줄번호, 본문)으로. 체크박스 `[ ]`는 떼고 센다.
+    headings=True면 `##`~`####` 제목 줄도 센다(결정 기록 — 같은 결정을 두 번 넣으면 제목이 겹친다)."""
     out, fence = [], False
     for i, ln in enumerate(lines, 1):
         if ln.lstrip().startswith("```"):
             fence = not fence
             continue
+        if fence:
+            continue
+        if headings and re.match(r"^#{2,4}\s+\S", ln):
+            out.append((i, re.sub(r"\s+", " ", ln).strip()))
+            continue
         m = re.match(r"^\s*-\s+(?:\[[ xX]\]\s+)?(.*)$", ln)
-        if fence or not m:
+        if not m:
             continue
         body = re.sub(r"\s+", " ", m.group(1)).strip()
         if len(body) > DUP_RULE_MIN_CHARS:
@@ -556,7 +578,8 @@ def rule_lines(lines):
 
 
 def check_dup_rules(project, rep):
-    """같은 규칙 줄이 지침 파일과 스킬에 두 번 — 두 번째 마무리가 같은 규칙을 다시 더한 흔적."""
+    """같은 규칙·결정 줄이 두 번 — 두 번째 마무리가 같은 규칙·결정을 다시 더한 흔적.
+    지침 파일·맨 위 DECISIONS.md 안팎의 중복, 그리고 그 줄이 스킬에 또 나오는 것을 센다."""
     files = rules_files(project)
     if not files:
         return
@@ -564,6 +587,10 @@ def check_dup_rules(project, rep):
     for rel, _, lines in files:
         for i, body in rule_lines(lines):
             seen.setdefault(body, []).append(f"{rel}:{i}")
+    dec = read_lines(os.path.join(project, "DECISIONS.md"))
+    if dec is not None:
+        for i, body in rule_lines(dec, headings=True):
+            seen.setdefault(body, []).append(f"DECISIONS.md:{i}")
     rule_bodies = set(seen)
     for name, p in project_skills(project):
         rel = os.path.relpath(p, project)
@@ -575,7 +602,7 @@ def check_dup_rules(project, rep):
         b, w = dups[0]
         rep.add("FAIL", "같은 규칙 줄", f"{len(dups)}줄이 두 번 이상 나옴 — 예: 「{b[:40]}…」 ({', '.join(w[:3])}). 하나만 남기고 나머지는 그 자리를 가리키는 한 줄로", w[0])
     else:
-        rep.add("PASS", "같은 규칙 줄", "지침 파일·스킬 사이 중복 규칙 줄 없음", " · ".join(r for r, _, _ in files))
+        rep.add("PASS", "같은 규칙 줄", "지침 파일·결정 기록·스킬 사이 중복 규칙·결정 줄 없음", " · ".join(r for r, _, _ in files))
 
 
 def check_docs_map(project, rep):

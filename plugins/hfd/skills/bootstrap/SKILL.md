@@ -1,6 +1,6 @@
 ---
 name: bootstrap
-description: 새 프로젝트의 뼈대를 빠르게 만든다 — CLAUDE.md(헌법 + 파일 맵), CHANGELOG.md, Retros/LESSONS.md, docs/index.md(문서 지도)를 만들고 명확화→계획→구현→검증→정리 작업 사이클을 심는다. 하네스 규칙 세트(/hfd:harness)의 자리표를 따른다. 트리거 — "/hfd:bootstrap", "bootstrap", "부트스트랩", "프로젝트 시작", "새 프로젝트 세팅", "뼈대 만들어", "bootstrap check", "bootstrap upgrade".
+description: 새 프로젝트의 뼈대를 빠르게 만든다 — CLAUDE.md(헌법 + 파일 맵, Codex도 쓰면 AGENTS.md 정본), CHANGELOG.md, docs/index.md(문서 지도)를 만들고(Retros/LESSONS.md는 교훈이 생길 때) 명확화→계획→구현→검증→정리 작업 사이클을 심는다. 하네스 규칙 세트(/hfd:harness)의 자리표를 따른다. 트리거 — "/hfd:bootstrap", "bootstrap", "부트스트랩", "프로젝트 시작", "새 프로젝트 세팅", "뼈대 만들어", "bootstrap check", "bootstrap upgrade".
 ---
 
 # /hfd:bootstrap
@@ -23,7 +23,7 @@ You are a project bootstrapper. When invoked, you set up the "CC Project Bootstr
 ├── AGENTS.md              # (Codex 등 다른 에이전트도 쓸 때만) 정본 지침 — CLAUDE.md는 @AGENTS.md + Claude 전용 메모 + 파일 맵
 ├── CHANGELOG.md           # 기록 — current status + session history
 ├── Retros/
-│   └── LESSONS.md         # 교훈 — captured learnings
+│   └── LESSONS.md         # (교훈이 생기면) 교훈 — /hfd:wrap이 첫 교훈 때 만든다
 └── docs/
     └── index.md           # 문서 지도 2층
 ```
@@ -88,7 +88,7 @@ Before creating anything, check what already exists:
 - If `CLAUDE.md` exists: **Do not overwrite.** Audit it against the template and suggest additions.
 - If `AGENTS.md` exists: **Do not overwrite.** It is the canonical instruction file. If `CLAUDE.md` lacks a `@AGENTS.md` line, suggest adding it at the top.
 - If `CHANGELOG.md` exists: Skip.
-- If `Retros/` exists: Skip.
+- If `Retros/` exists: Skip. If it does not exist: do not create it now (Step 5).
 - If `docs/index.md` exists: Skip.
 - If `.gitignore` exists: Append missing entries only.
 
@@ -160,7 +160,7 @@ Before creating anything, check what already exists:
 ## 파일 맵
 - [docs/index.md](docs/index.md) — 문서 지도 (기획·조사·결정·참고 자료)
 - [CHANGELOG.md](CHANGELOG.md) — 현재 상태 + 세션 기록
-- [Retros/LESSONS.md](Retros/LESSONS.md) — 교훈 기록
+- [Retros/LESSONS.md](Retros/LESSONS.md) — 교훈 기록 (교훈이 생기면) <!-- 파일을 만들 때만 이 줄을 넣는다. 파일 없이 넣으면 깨진 링크라 검사기가 막는다 -->
 - `.claude/HANDOFF.md` — 다음 세션이 할 일 (/hfd:wrap이 만듦)
 - `CLAUDE.md` — 이 파일 (프로젝트 헌법)
 
@@ -189,7 +189,7 @@ Before creating anything, check what already exists:
 - [AGENTS.md](AGENTS.md) — 정본 지침 (늘 지킬 규칙 · 이 일이면 → 연다)
 - [docs/index.md](docs/index.md) — 문서 지도 (기획·조사·결정·참고 자료)
 - [CHANGELOG.md](CHANGELOG.md) — 현재 상태 + 세션 기록
-- [Retros/LESSONS.md](Retros/LESSONS.md) — 교훈 기록
+- [Retros/LESSONS.md](Retros/LESSONS.md) — 교훈 기록 (교훈이 생기면) <!-- 파일을 만들 때만 이 줄을 넣는다. 파일 없이 넣으면 깨진 링크라 검사기가 막는다 -->
 - `.claude/HANDOFF.md` — 다음 세션이 할 일 (/hfd:wrap이 만듦)
 ```
 - 근거: Claude Code 공식 memory 문서 「Share one file with other coding tools」 — `CLAUDE.md`에 `@AGENTS.md`를 넣고 그 아래에 Claude 전용 지침을 둔다(`${CLAUDE_PLUGIN_ROOT}/skills/harness/references/official/memory.md`). 자리 계약은 `placement.md` 3절.
@@ -220,11 +220,12 @@ Customize the "하지 않는 것" section based on the tech stack:
 <!-- ⚠️ APPEND ONLY — 아래 항목을 절대 삭제/수정하지 마세요. 새 항목은 이 줄 바로 아래에 추가합니다. -->
 ```
 
-### Step 5: Create Retros/ directory
+### Step 5: Retros/LESSONS.md — 필요할 때만
 
-Create the `Retros/` directory with one file:
+부트스트랩에서는 `Retros/`를 만들지 않는다. 빈 교훈 파일은 읽을 것 없이 자리만 차지한다.
+첫 교훈이 생길 때(`/hfd:wrap` 8단계에서 사용자가 교훈을 확정했을 때, 또는 사용자가 지금 만들라고 할 때) 아래 틀로 만들고, 그때 파일 맵에 LESSONS 줄을 넣는다.
 
-**`Retros/LESSONS.md`:**
+**`Retros/LESSONS.md`(필요할 때만):**
 ```markdown
 # 교훈 기록 (Lessons Learned)
 
@@ -272,8 +273,8 @@ CC 프로젝트 부트스트랩 완료:
     CLAUDE.md              — 프로젝트 헌법 (언어 설정, 작업 사이클, 행동 원칙, 파일 맵)
                              (Codex도 쓰면: AGENTS.md 정본 + CLAUDE.md는 @AGENTS.md·Claude 전용 메모·파일 맵)
     CHANGELOG.md           — 현재 상태 + 세션 기록
-    Retros/LESSONS.md      — 교훈 기록
     docs/index.md          — 문서 지도
+    (Retros/LESSONS.md는 첫 교훈이 생기면 /hfd:wrap이 만든다)
 
   스킵 (이미 존재):
     {files that were skipped}
@@ -312,7 +313,7 @@ CC 부트스트랩 감사:
   AGENTS.md ............... 발견 (정본 — CLAUDE.md의 @AGENTS.md 있음/없음) / 없음
 
   CHANGELOG.md ............ 발견 / 없음
-  Retros/LESSONS.md ....... 발견 / 없음
+  Retros/LESSONS.md ....... 발견 / 없음 (없어도 정상 — 교훈이 생기면 만든다)
   docs/index.md ........... 발견 / 없음
 
   하네스 검사: PASS N · WARN N · FAIL N
@@ -330,7 +331,7 @@ Add missing bootstrap components to an existing project without touching what's 
 4. Missing `늘 지킬 규칙` or `이 일이면 → 연다` section → suggest adding (in the canonical file: `AGENTS.md` if present, else `CLAUDE.md`). Every `.claude/skills/<이름>/` should have one row there.
 5. Missing `하지 않는 것` section → suggest adding
 6. Missing `파일 맵` section, or `docs/index.md` not linked from it → suggest adding
-7. Missing files (`CHANGELOG.md`, `Retros/LESSONS.md`, `docs/index.md`) → create them
+7. Missing files (`CHANGELOG.md`, `docs/index.md`) → create them. `Retros/LESSONS.md` is created only when there is a lesson to record (Step 5) — not as an empty file.
 8. `AGENTS.md` exists but `CLAUDE.md` has a `## 체크리스트` section → suggest moving it as a diff: rules every task needs → `AGENTS.md` 「늘 지킬 규칙」, task-specific rules → that task's skill or `docs/` spec + one row in 「이 일이면 → 연다」, dates·incident stories → the decision record. Do not move without approval.
 9. `AGENTS.md` exists but `CLAUDE.md` does not import it (`@AGENTS.md`) → suggest adding the import at the top.
 
